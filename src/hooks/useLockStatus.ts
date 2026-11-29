@@ -1,4 +1,5 @@
-import { useQuery } from "@tanstack/react-query";
+import { useEffect } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/providers/AuthProvider";
 
 export interface LockStatus {
@@ -10,12 +11,36 @@ export interface LockStatus {
  * Reads the current student's lock status. Used by the tab layout (to lock
  * navigation to the Upload tab) and the upload screen (to show the banner).
  *
- * staleTime: 0 so the value is always refetched on mount/focus — lock state
- * changes server-side (obligation window / admin unlock) and must be fresh.
- * Timed locks (lock_expires_at) are treated as unlocked once expired.
+ * Subscribes to realtime profile changes so admin unlocks/locks apply
+ * instantly without restarting the app. Timed locks (lock_expires_at) are
+ * treated as unlocked once expired.
  */
 export function useLockStatus() {
   const { user, supabase } = useAuth();
+  const queryClient = useQueryClient();
+
+  useEffect(() => {
+    if (!user) return;
+    const channel = supabase
+      .channel(`lock-status-${user.id}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "UPDATE",
+          schema: "public",
+          table: "profiles",
+          filter: `auth_user_id=eq.${user.id}`,
+        },
+        () => {
+          queryClient.invalidateQueries({ queryKey: ["lock-status", user.id] });
+        },
+      )
+      .subscribe();
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [user?.id, supabase, queryClient]);
+
   return useQuery({
     queryKey: ["lock-status", user?.id],
     queryFn: async () => {
