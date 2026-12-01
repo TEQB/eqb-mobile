@@ -10,7 +10,7 @@ import { getApiBaseUrl } from "@/lib/env";
 import { useLockStatus } from "@/hooks/useLockStatus";
 import * as ImagePicker from "expo-image-picker";
 import * as DocumentPicker from "expo-document-picker";
-import { File } from "expo-file-system";
+import * as FileSystem from "expo-file-system/legacy";
 import { X, Upload as UploadIcon, FileText, Image as ImageIcon, Camera } from "lucide-react-native";
 
 function generateUUID(): string {
@@ -264,9 +264,8 @@ export default function UploadTabScreen() {
         const ext = fileType === "pdf" ? "pdf" : (file.name.split(".").pop() || "jpg");
         const filePath = `pending/${questionId}/page-${i + 1}.${ext}`;
 
-        const fileObj = new File(file.uri);
-        const fileBytes = await fileObj.base64();
-        const fileBuffer = Uint8Array.from(atob(fileBytes!), (c: string) => c.charCodeAt(0));
+        const fileBytes = await FileSystem.readAsStringAsync(file.uri, { encoding: "base64" });
+        const fileBuffer = Uint8Array.from(atob(fileBytes), (c: string) => c.charCodeAt(0));
 
         const { error: uploadError } = await supabase.storage
           .from("pending")

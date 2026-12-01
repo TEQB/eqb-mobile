@@ -1,13 +1,12 @@
-import { useState } from "react";
+import { useState, ComponentType } from "react";
 import {
   View, Text, FlatList, TouchableOpacity, ActivityIndicator, TextInput,
-  Modal, Alert, KeyboardAvoidingView, Platform, RefreshControl,
+  Alert, RefreshControl,
 } from "react-native";
 import { useRouter } from "expo-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { studyGroupsApi } from "@/lib/studyGroups";
-import { CameraView, useCameraPermissions } from "expo-camera";
-import { MessageCircle, QrCode, Users, ChevronRight, Search, X } from "lucide-react-native";
+import { MessageCircle, QrCode, Users, ChevronRight, Search } from "lucide-react-native";
 
 export default function GroupsScreen() {
   const router = useRouter();
@@ -15,7 +14,11 @@ export default function GroupsScreen() {
   const [joinCode, setJoinCode] = useState("");
   const [joining, setJoining] = useState(false);
   const [scannerOpen, setScannerOpen] = useState(false);
-  const [permission, requestPermission] = useCameraPermissions();
+  const [ScannerModal, setScannerModal] = useState<ComponentType<{
+    visible: boolean;
+    onClose: () => void;
+    onCodeScanned: (code: string) => void;
+  }> | null>(null);
 
   const { data, isLoading, refetch } = useQuery({
     queryKey: ["study-groups-mine"],
@@ -45,19 +48,13 @@ export default function GroupsScreen() {
     }
   };
 
-  const handleScan = ({ data }: { data: string }) => {
-    // QR encodes the invite code directly
-    const code = data.trim().toUpperCase();
-    if (code.length >= 4) {
-      handleJoin(code);
-    }
-  };
-
   const openScanner = async () => {
-    if (!permission?.granted) {
-      const result = await requestPermission();
-      if (!result.granted) {
-        Alert.alert("Camera permission needed", "Enable camera access to scan QR codes.");
+    if (!ScannerModal) {
+      try {
+        const mod = await import("@/components/QrScannerModal");
+        setScannerModal(() => mod.QrScannerModal);
+      } catch {
+        Alert.alert("Scanner unavailable", "QR scanning requires a newer version of the app.");
         return;
       }
     }
@@ -161,33 +158,17 @@ export default function GroupsScreen() {
         />
       )}
 
-      {/* QR Scanner modal */}
-      <Modal visible={scannerOpen} animationType="slide" onRequestClose={() => setScannerOpen(false)}>
-        <KeyboardAvoidingView className="flex-1 bg-black" behavior={Platform.OS === "ios" ? "padding" : undefined}>
-          <View className="flex-row items-center justify-between px-4 pt-12 pb-3">
-            <Text className="text-white text-lg font-semibold">Scan QR code</Text>
-            <TouchableOpacity onPress={() => setScannerOpen(false)}>
-              <X size={24} color="white" />
-            </TouchableOpacity>
-          </View>
-          <View className="flex-1">
-            <CameraView
-              style={{ flex: 1 }}
-              facing="back"
-              barcodeScannerSettings={{ barcodeTypes: ["qr"] }}
-              onBarcodeScanned={handleScan}
-            />
-            <View className="absolute inset-0 items-center justify-center pointer-events-none">
-              <View className="w-64 h-64 border-2 border-white/80 rounded-2xl" />
-            </View>
-          </View>
-          <View className="p-4">
-            <Text className="text-white/70 text-center text-sm">
-              Point your camera at a study group QR code to join.
-            </Text>
-          </View>
-        </KeyboardAvoidingView>
-      </Modal>
+      {/* QR Scanner modal — lazily loaded so older builds without expo-camera don't crash */}
+      {ScannerModal && (
+        <ScannerModal
+          visible={scannerOpen}
+          onClose={() => setScannerOpen(false)}
+          onCodeScanned={(code) => {
+            setScannerOpen(false);
+            handleJoin(code);
+          }}
+        />
+      )}
     </View>
   );
 }

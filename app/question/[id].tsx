@@ -10,7 +10,7 @@ import { uniqueChannelTopic } from "@/lib/utils";
 import {
   ChevronLeft, Download, Flag, FileText, Info, RefreshCw, ZoomIn, ZoomOut,
 } from "lucide-react-native";
-import { Paths, File } from "expo-file-system";
+import * as FileSystem from "expo-file-system/legacy";
 import { SolutionList } from "@/components/solutions/SolutionList";
 import { SolutionForm } from "@/components/solutions/SolutionForm";
 import { useAuth } from "@/providers/AuthProvider";
@@ -144,8 +144,10 @@ export default function QuestionDetailScreen() {
     if (!question) return;
     const fileUrl = `${API_BASE}/api/storage/${question.file_url}`;
     try {
-      const destFile = new File(Paths.cache, `${question.courses?.code || "question"}_${question.year}.jpg`);
-      const downloaded = await File.downloadFileAsync(fileUrl, destFile, { idempotent: true });
+      const fileName = `${question.courses?.code || "question"}_${question.year}.jpg`;
+      const localUri = `${FileSystem.cacheDirectory}${fileName}`;
+      const downloaded = await FileSystem.downloadAsync(fileUrl, localUri);
+      if (downloaded.status >= 400) throw new Error("Download failed");
       Alert.alert("Downloaded", `Saved to ${downloaded.uri}`);
     } catch {
       Alert.alert("Error", "Failed to download file");

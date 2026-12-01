@@ -2,7 +2,6 @@ import { useEffect } from "react";
 import { Alert } from "react-native";
 import { Tabs, useRouter, usePathname } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import * as Updates from "expo-updates";
 import { Home, Search, Upload, FileText, MessageCircle } from "lucide-react-native";
 import AppHeader from "@/components/AppHeader";
 import { useLockStatus } from "@/hooks/useLockStatus";
@@ -18,6 +17,7 @@ export default function TabLayout() {
   useEffect(() => {
     (async () => {
       try {
+        const Updates = await import("expo-updates");
         const update = await Updates.checkForUpdateAsync();
         if (update.isAvailable) {
           Alert.alert(

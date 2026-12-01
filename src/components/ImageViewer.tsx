@@ -4,8 +4,7 @@ import {
   Dimensions, StyleSheet, StatusBar,
 } from "react-native";
 import { X, Download, ZoomIn, ZoomOut } from "lucide-react-native";
-import * as MediaLibrary from "expo-media-library";
-import * as FileSystem from "expo-file-system";
+import * as FileSystem from "expo-file-system/legacy";
 
 interface ImageViewerProps {
   visible: boolean;
@@ -23,6 +22,8 @@ export function ImageViewer({ visible, uri, onClose }: ImageViewerProps) {
   const handleSave = async () => {
     setDownloading(true);
     try {
+      const MediaLibrary = await import("expo-media-library/legacy");
+
       // Request permission
       const { status } = await MediaLibrary.requestPermissionsAsync();
       if (status !== "granted") {

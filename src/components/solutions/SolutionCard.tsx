@@ -5,7 +5,7 @@ import { getSupabaseClient } from "@/lib/supabase/client";
 import { VoteButtons } from "./VoteButtons";
 import { RatingStars } from "./RatingStars";
 import { FileText } from "lucide-react-native";
-import { Paths, File } from "expo-file-system";
+import * as FileSystem from "expo-file-system/legacy";
 import * as WebBrowser from "expo-web-browser";
 
 interface SolutionCardProps {
@@ -46,38 +46,22 @@ export function SolutionCard({
     setOpening(true);
     try {
       const fileUrlStr = `${API_BASE}/api/storage/${fileUrl}`;
-      const isImage = /\.(jpg|jpeg|png)$/i.test(fileUrlStr);
+      const ext = /\.(jpg|jpeg|png)$/i.test(fileUrlStr)
+        ? fileUrlStr.split(".").pop()
+        : "pdf";
 
-      if (isImage) {
-        // For images, open directly in browser (approved bucket doesn't need auth)
-        // But solutions bucket needs Bearer auth — download first
-        const { data: sessionData } = await supabase.auth.getSession();
-        const token = sessionData.session?.access_token;
-        if (!token) {
-          Alert.alert("Error", "Please log in again.");
-          return;
-        }
-        const destFile = new File(Paths.cache, `solution-${id}.${fileUrl.split(".").pop()}`);
-        const downloaded = await File.downloadFileAsync(fileUrlStr, destFile, {
-          idempotent: true,
-          headers: { Authorization: `Bearer ${token}` },
-        });
-        await WebBrowser.openBrowserAsync(downloaded.uri);
-      } else {
-        // For PDFs, download and open
-        const { data: sessionData } = await supabase.auth.getSession();
-        const token = sessionData.session?.access_token;
-        if (!token) {
-          Alert.alert("Error", "Please log in again.");
-          return;
-        }
-        const destFile = new File(Paths.cache, `solution-${id}.pdf`);
-        const downloaded = await File.downloadFileAsync(fileUrlStr, destFile, {
-          idempotent: true,
-          headers: { Authorization: `Bearer ${token}` },
-        });
-        await WebBrowser.openBrowserAsync(downloaded.uri);
+      const { data: sessionData } = await supabase.auth.getSession();
+      const token = sessionData.session?.access_token;
+      if (!token) {
+        Alert.alert("Error", "Please log in again.");
+        return;
       }
+      const localUri = `${FileSystem.cacheDirectory}solution-${id}.${ext}`;
+      const downloaded = await FileSystem.downloadAsync(fileUrlStr, localUri, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (downloaded.status >= 400) throw new Error("Download failed");
+      await WebBrowser.openBrowserAsync(downloaded.uri);
     } catch {
       Alert.alert("Error", "Failed to open attachment");
     } finally {
