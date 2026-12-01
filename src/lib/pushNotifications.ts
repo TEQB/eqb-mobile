@@ -20,36 +20,33 @@ Notifications.setNotificationHandler({
 });
 
 export async function registerForPushNotifications() {
-  let token: string | null = null;
-
-  if (Platform.OS === "android") {
-    await Notifications.setNotificationChannelAsync("default", {
-      name: "default",
-      importance: Notifications.AndroidImportance.MAX,
-      vibrationPattern: [0, 250, 250, 250],
-      lightColor: "#7A1030",
-      sound: "eqb_notification.wav",
-    });
-  }
-
-  const { status: existingStatus } = await Notifications.getPermissionsAsync();
-  let finalStatus = existingStatus;
-  if (existingStatus !== "granted") {
-    const { status } = await Notifications.requestPermissionsAsync();
-    finalStatus = status;
-  }
-  if (finalStatus !== "granted") {
-    console.warn("Notification permission not granted");
-    return null;
-  }
-
   try {
-    token = (await Notifications.getExpoPushTokenAsync()).data;
+    if (Platform.OS === "android") {
+      await Notifications.setNotificationChannelAsync("default", {
+        name: "default",
+        importance: Notifications.AndroidImportance.MAX,
+        vibrationPattern: [0, 250, 250, 250],
+        lightColor: "#7A1030",
+      });
+    }
+
+    const { status: existingStatus } = await Notifications.getPermissionsAsync();
+    let finalStatus = existingStatus;
+    if (existingStatus !== "granted") {
+      const { status } = await Notifications.requestPermissionsAsync();
+      finalStatus = status;
+    }
+    if (finalStatus !== "granted") {
+      console.warn("Notification permission not granted");
+      return null;
+    }
+
+    const token = (await Notifications.getExpoPushTokenAsync()).data;
+    return token;
   } catch (e) {
-    console.warn("Push token unavailable (FCM not configured?):", e);
+    console.warn("Push registration unavailable:", e);
     return null;
   }
-  return token;
 }
 
 export async function registerDeviceToken(token: string) {

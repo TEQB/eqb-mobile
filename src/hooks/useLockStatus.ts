@@ -46,7 +46,7 @@ export function useLockStatus() {
     queryFn: async () => {
       const { data, error } = await supabase
         .from("profiles")
-        .select("is_locked, lock_reason, lock_expires_at")
+        .select("*")
         .eq("auth_user_id", user!.id)
         .single();
       if (error) return { is_locked: false, lock_reason: null } as LockStatus;
