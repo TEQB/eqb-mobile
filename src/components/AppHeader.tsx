@@ -75,7 +75,7 @@ export default function AppHeader() {
           >
             <TouchableOpacity
               className="flex-row items-center px-4 py-3"
-              onPress={() => { setProfileOpen(false); router.push("/(tabs)/profile"); }}
+              onPress={() => { setProfileOpen(false); router.push("/profile"); }}
             >
               <User size={16} color="#3F2732" />
               <Text className="text-foreground text-sm font-medium ml-3">Profile</Text>

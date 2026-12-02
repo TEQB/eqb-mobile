@@ -116,10 +116,6 @@ export default function TabLayout() {
           tabBarIcon: ({ color, size }: any) => <MessageCircle color={color} size={size} />,
         }}
       />
-      <Tabs.Screen
-        name="profile/index"
-        options={{ href: null }}
-      />
     </Tabs>
   );
 }
