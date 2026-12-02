@@ -269,7 +269,7 @@ export function CreateCourseForm({ onSuccess, onCancel, programmes, initialCode 
                         onChangeText={setSharedProgrammeSearch}
                       />
                     </View>
-                    <View className="bg-gray-50 rounded-xl p-3 gap-2 max-h-48">
+                    <ScrollView className="bg-gray-50 rounded-xl p-3 gap-2 max-h-48">
                       {filteredSharedProgrammes.length === 0 ? (
                         <Text className="text-sm text-gray-500">No programmes match your search.</Text>
                       ) : (
@@ -294,7 +294,7 @@ export function CreateCourseForm({ onSuccess, onCancel, programmes, initialCode 
                           </TouchableOpacity>
                         ))
                       )}
-                    </View>
+                    </ScrollView>
                     <Text className="text-xs text-gray-500 mt-2">
                       The owning programme ({selectedProgramme?.name}) is automatically included.
                     </Text>
