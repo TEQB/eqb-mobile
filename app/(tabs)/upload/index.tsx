@@ -1,6 +1,6 @@
 import { useState, useMemo, useEffect } from "react";
 import {
-  View, Text, TouchableOpacity, ActivityIndicator, Alert, Image, ScrollView, TextInput,
+  View, Text, TouchableOpacity, ActivityIndicator, Alert, Image, ScrollView, TextInput, Modal,
 } from "react-native";
 import { useRouter } from "expo-router";
 import { useAuth } from "@/providers/AuthProvider";
@@ -11,7 +11,14 @@ import { useLockStatus } from "@/hooks/useLockStatus";
 import * as ImagePicker from "expo-image-picker";
 import * as DocumentPicker from "expo-document-picker";
 import * as FileSystem from "expo-file-system/legacy";
-import { X, Upload as UploadIcon, FileText, Image as ImageIcon, Camera } from "lucide-react-native";
+import { X, Upload as UploadIcon, FileText, Image as ImageIcon, Camera, Plus } from "lucide-react-native";
+import { CourseSelect } from "@/components/CourseSelect";
+import { CreateCourseForm } from "@/components/CreateCourseForm";
+import { JoinSharedCourse } from "@/components/JoinSharedCourse";
+import { RealtimeSync } from "@/components/RealtimeSync";
+import { RejectedState } from "@/components/RejectedState";
+import { AiReviewHint } from "@/components/AiReviewHint";
+import { toast } from "@/lib/toast";
 
 function generateUUID(): string {
   return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
@@ -27,7 +34,14 @@ interface Course {
   title: string;
   level: number;
   scope: string;
-  programme_id: string;
+  programme_id?: string;
+}
+
+interface Programme {
+  id: string;
+  name: string;
+  faculty_id: string;
+  faculty_name: string;
 }
 
 interface SelectedFile {
@@ -39,6 +53,7 @@ interface SelectedFile {
 
 const ALLOWED_MIME_TYPES = ["application/pdf", "image/jpeg", "image/png"];
 const MAX_FILE_SIZE = 10 * 1024 * 1024; // 10MB
+const MAX_PAGES = 6;
 
 function validateFile(mimeType: string, size?: number): string | null {
   if (size && size > MAX_FILE_SIZE) return "File exceeds 10MB limit";
@@ -49,6 +64,8 @@ function validateFile(mimeType: string, size?: number): string | null {
 function getFileType(mimeType: string): "pdf" | "image" {
   return mimeType === "application/pdf" ? "pdf" : "image";
 }
+
+type UploadState = "idle" | "uploading" | "reviewing" | "rejected";
 
 export default function UploadTabScreen() {
   const { user } = useAuth();
@@ -62,11 +79,11 @@ export default function UploadTabScreen() {
   const [year, setYear] = useState(String(new Date().getFullYear()));
   const [semester, setSemester] = useState<"first" | "second">("first");
   const [examType, setExamType] = useState<"mid_semester" | "examination">("examination");
-  const [uploading, setUploading] = useState(false);
+  const [uploadState, setUploadState] = useState<UploadState>("idle");
+  const [rejectionReason, setRejectionReason] = useState("");
+  const [showAddCourse, setShowAddCourse] = useState(false);
 
-  const MAX_PAGES = 6;
-
-  // Load profile to get programme_id and current_level
+  // Load profile
   const { data: profile } = useQuery({
     queryKey: ["profile", user?.id],
     queryFn: async () => {
@@ -88,15 +105,33 @@ export default function UploadTabScreen() {
   });
 
   const programmeId = profile?.programme_id;
+  const currentLevel = profile?.current_level;
   const availableLevels = profile?.programme?.available_levels ?? [];
 
-  // Load courses for the student's programme (own + general + linked shared)
+  // Load programmes
+  const { data: programmes } = useQuery({
+    queryKey: ["programmes"],
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("programmes")
+        .select("id, name, faculty_id, faculty:faculty_id(name)")
+        .order("name");
+      if (error) throw error;
+      return ((data as unknown as Programme[]) ?? []).map((p) => ({
+        id: p.id,
+        name: p.name,
+        faculty_id: p.faculty_id,
+        faculty_name: p.faculty?.name ?? "",
+      }));
+    },
+  });
+
+  // Load courses
   const { data: courses } = useQuery({
     queryKey: ["courses", "upload", programmeId],
     queryFn: async () => {
       if (!programmeId) return [];
 
-      // Own courses: scope=general OR programme_id=own
       const { data: ownCourses, error: ownErr } = await supabase
         .from("courses")
         .select("id, code, title, level, scope, programme_id")
@@ -104,7 +139,6 @@ export default function UploadTabScreen() {
         .order("level");
       if (ownErr) throw ownErr;
 
-      // Linked shared courses via programme_courses
       const { data: links, error: linksErr } = await supabase
         .from("programme_courses")
         .select("course_id, course:course_id(id, code, title, level, scope, programme_id)")
@@ -122,17 +156,34 @@ export default function UploadTabScreen() {
     enabled: !!programmeId,
   });
 
-  // Filter courses by selected level (or show all if no level selected)
-  const [selectedLevel, setSelectedLevel] = useState<number | null>(null);
-  const filteredCourses = useMemo(() => {
-    if (!courses) return [];
-    if (!selectedLevel) return courses;
-    return courses.filter((c) => c.level === selectedLevel);
-  }, [courses, selectedLevel]);
+  // Load joinable shared courses
+  const { data: joinableSharedCourses } = useQuery({
+    queryKey: ["joinable-shared-courses", programmeId],
+    queryFn: async () => {
+      if (!programmeId) return [];
+      const { data, error } = await supabase
+        .from("shared_course_requests")
+        .select("course_id, course:course_id(id, code, title, level, scope, programme_id)")
+        .eq("programme_id", programmeId)
+        .eq("status", "approved");
+      if (error) throw error;
+      return ((data as any[] | null) || [])
+        .map((r) => r.course as Course)
+        .filter(Boolean);
+    },
+    enabled: !!programmeId,
+  });
 
-  const selectedCourse = courses?.find((c) => c.id === courseId);
+  const allCourses = [...(courses || []), ...(joinableSharedCourses || [])];
+  const selectedCourse = allCourses.find((c) => c.id === courseId);
+  const needsJoin = !!selectedCourse && selectedCourse.scope === "shared" && joinableSharedCourses?.some((c) => c.id === selectedCourse.id);
 
-  // Auto-derive semester from course code (last digit: odd=first, even=second)
+  // Filter by level
+  const isCourseVisible = (course: Course) => currentLevel == null || course.level === currentLevel;
+  const visibleCourses = courses?.filter(isCourseVisible) ?? [];
+  const visibleJoinable = joinableSharedCourses?.filter(isCourseVisible) ?? [];
+
+  // Auto-derive semester
   useEffect(() => {
     if (!selectedCourse?.code) return;
     const digits = selectedCourse.code.replace(/\D/g, "");
@@ -143,7 +194,7 @@ export default function UploadTabScreen() {
 
   const pickFromCamera = async () => {
     if (selectedFiles.length >= MAX_PAGES) {
-      Alert.alert("Limit reached", `Maximum ${MAX_PAGES} pages allowed`);
+      toast.warning(`Maximum ${MAX_PAGES} pages allowed`);
       return;
     }
     const result = await ImagePicker.launchCameraAsync({
@@ -155,7 +206,7 @@ export default function UploadTabScreen() {
       const mimeType = asset.mimeType || "image/jpeg";
       const err = validateFile(mimeType, asset.fileSize);
       if (err) {
-        Alert.alert("Invalid file", err);
+        toast.warning(err);
         return;
       }
       setSelectedFiles((prev) => [...prev, {
@@ -169,7 +220,7 @@ export default function UploadTabScreen() {
 
   const pickFromGallery = async () => {
     if (selectedFiles.length >= MAX_PAGES) {
-      Alert.alert("Limit reached", `Maximum ${MAX_PAGES} pages allowed`);
+      toast.warning(`Maximum ${MAX_PAGES} pages allowed`);
       return;
     }
     const result = await ImagePicker.launchImageLibraryAsync({
@@ -184,7 +235,7 @@ export default function UploadTabScreen() {
         const mimeType = asset.mimeType || "image/jpeg";
         const err = validateFile(mimeType, asset.fileSize);
         if (err) {
-          Alert.alert("Invalid file", `${asset.fileName || "File"}: ${err}`);
+          toast.warning(`${asset.fileName || "File"}: ${err}`);
           continue;
         }
         newFiles.push({
@@ -202,7 +253,7 @@ export default function UploadTabScreen() {
 
   const pickDocument = async () => {
     if (selectedFiles.length >= MAX_PAGES) {
-      Alert.alert("Limit reached", `Maximum ${MAX_PAGES} pages allowed`);
+      toast.warning(`Maximum ${MAX_PAGES} pages allowed`);
       return;
     }
     const result = await DocumentPicker.getDocumentAsync({
@@ -214,7 +265,7 @@ export default function UploadTabScreen() {
       const mimeType = asset.mimeType || "application/pdf";
       const err = validateFile(mimeType, asset.size);
       if (err) {
-        Alert.alert("Invalid file", err);
+        toast.warning(err);
         return;
       }
       setSelectedFiles((prev) => [...prev, {
@@ -232,30 +283,33 @@ export default function UploadTabScreen() {
 
   const handleUpload = async () => {
     if (selectedFiles.length === 0 || !courseId || !year || !selectedCourse) {
-      Alert.alert("Missing fields", "Please select at least one file, course, and year");
+      toast.warning("Please select at least one file, course, and year");
+      return;
+    }
+
+    if (needsJoin) {
+      toast.warning("Link your programme to this shared course before uploading");
       return;
     }
 
     const yearNum = Number(year);
     const currentYear = new Date().getFullYear();
     if (!yearNum || yearNum < 1990 || yearNum > currentYear) {
-      Alert.alert("Invalid year", `Year must be between 1990 and ${currentYear}`);
+      toast.warning(`Year must be between 1990 and ${currentYear}`);
       return;
     }
 
     if (!profile) {
-      Alert.alert("Error", "Could not load profile. Please try again.");
+      toast.error("Could not load profile. Please try again.");
       return;
     }
 
-    setUploading(true);
+    setUploadState("uploading");
     let questionId: string | null = null;
     const uploadedPaths: string[] = [];
 
     try {
       questionId = generateUUID();
-
-      // Upload all files
       const uploadedPages: { pageNumber: number; filePath: string; fileType: string }[] = [];
 
       for (let i = 0; i < selectedFiles.length; i++) {
@@ -276,7 +330,6 @@ export default function UploadTabScreen() {
         uploadedPages.push({ pageNumber: i + 1, filePath, fileType });
       }
 
-      // Insert into past_questions
       const { error: insertError } = await supabase
         .from("past_questions")
         .insert({
@@ -294,7 +347,6 @@ export default function UploadTabScreen() {
 
       if (insertError) throw insertError;
 
-      // Insert into past_question_pages
       const pagesToInsert = uploadedPages.map((p) => ({
         question_id: questionId!,
         page_number: p.pageNumber,
@@ -312,7 +364,8 @@ export default function UploadTabScreen() {
         throw new Error("Failed to save pages. Please try again.");
       }
 
-      // Call moderation API with Bearer token
+      setUploadState("reviewing");
+
       const { data: sessionData } = await supabase.auth.getSession();
       const accessToken = sessionData.session?.access_token;
 
@@ -333,19 +386,13 @@ export default function UploadTabScreen() {
 
       if (result.pass) {
         queryClient.invalidateQueries({ queryKey: ["lock-status"] });
-        Alert.alert("Uploaded!", "Your question passed moderation and is now live.", [
-          { text: "OK" },
-        ]);
+        toast.success("Upload approved — opening the question...");
+        router.push(`/question/${questionId}`);
       } else {
-        Alert.alert("Needs review", result.reason || "Your question is pending review.");
+        setRejectionReason(result.reason || "Upload rejected");
+        setUploadState("rejected");
+        toast.error(result.reason || "Upload rejected by AI review");
       }
-
-      setSelectedFiles([]);
-      setCourseId("");
-      setYear(String(new Date().getFullYear()));
-      setSemester("first");
-      setExamType("examination");
-      setSelectedLevel(null);
     } catch (err: any) {
       if (questionId) {
         await supabase.from("past_questions").delete().eq("id", questionId);
@@ -353,10 +400,26 @@ export default function UploadTabScreen() {
       if (uploadedPaths.length > 0) {
         await supabase.storage.from("pending").remove(uploadedPaths);
       }
-      Alert.alert("Upload failed", err.message || "Something went wrong");
-    } finally {
-      setUploading(false);
+      toast.error(err.message || "Upload failed");
+      setUploadState("idle");
     }
+  };
+
+  const handleRetry = () => {
+    setUploadState("idle");
+    setRejectionReason("");
+    setSelectedFiles([]);
+  };
+
+  const handleCourseCreated = (created: Course) => {
+    queryClient.invalidateQueries({ queryKey: ["courses", "upload", programmeId] });
+    setCourseId(created.id);
+    setShowAddCourse(false);
+  };
+
+  const handleCourseJoined = (joinedCourseId: string) => {
+    queryClient.invalidateQueries({ queryKey: ["courses", "upload", programmeId] });
+    queryClient.invalidateQueries({ queryKey: ["joinable-shared-courses", programmeId] });
   };
 
   const years = useMemo(() => {
@@ -364,8 +427,17 @@ export default function UploadTabScreen() {
     return Array.from({ length: 11 }, (_, i) => currentYear - i);
   }, []);
 
+  if (uploadState === "rejected") {
+    return (
+      <ScrollView className="flex-1 bg-background p-5">
+        <RejectedState reason={rejectionReason} onRetry={handleRetry} />
+      </ScrollView>
+    );
+  }
+
   return (
     <ScrollView className="flex-1 bg-background">
+      <RealtimeSync tables={["courses", "programme_courses", "shared_course_requests"]} />
       <View className="px-5 pt-5 pb-2">
         <Text className="text-foreground text-2xl font-bold">Upload Question</Text>
         <Text className="text-muted-foreground text-sm mt-1">Share past questions with your peers</Text>
@@ -388,29 +460,7 @@ export default function UploadTabScreen() {
       )}
 
       <View className="px-5 pb-8 gap-4">
-        {/* Level selector — from programme's available_levels */}
-        {availableLevels.length > 0 && (
-          <View>
-            <Text className="text-sm font-semibold text-foreground mb-2">Level</Text>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-              <View className="flex-row gap-2">
-                {availableLevels.map((lvl) => (
-                  <TouchableOpacity
-                    key={lvl}
-                    className={`px-5 py-2.5 rounded-full ${selectedLevel === lvl ? "bg-primary" : "bg-muted"}`}
-                    onPress={() => { setSelectedLevel(lvl); setCourseId(""); }}
-                  >
-                    <Text className={selectedLevel === lvl ? "text-primary-foreground font-medium text-sm" : "text-foreground text-sm"}>
-                      Level {lvl}
-                    </Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
-            </ScrollView>
-          </View>
-        )}
-
-        {/* File picker — multi-page support */}
+        {/* File picker */}
         <View>
           <Text className="text-sm font-semibold text-foreground mb-2">
             Pages {selectedFiles.length > 0 && `(${selectedFiles.length}/${MAX_PAGES})`}
@@ -459,46 +509,45 @@ export default function UploadTabScreen() {
               </TouchableOpacity>
             </View>
           )}
+          {selectedFiles.length > 1 && <AiReviewHint />}
           <Text className="text-xs text-muted-foreground mt-2 text-center">
             PDF, JPG, or PNG — max 10MB per page · up to {MAX_PAGES} pages
           </Text>
         </View>
 
-        {/* Course selector — filtered by programme */}
-        {courses && courses.length > 0 && (
-          <View>
-            <Text className="text-sm font-semibold text-foreground mb-2">
-              Course{selectedLevel ? ` (Level ${selectedLevel})` : ""}
-            </Text>
-            {filteredCourses.length === 0 ? (
-              <Text className="text-sm text-muted-foreground">
-                {selectedLevel ? `No courses available for Level ${selectedLevel}.` : "Select a level to see courses."}
-              </Text>
-            ) : (
-              <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-                <View className="flex-row gap-2">
-                  {filteredCourses.map((c: Course) => (
-                    <TouchableOpacity
-                      key={c.id}
-                      className={`px-4 py-2.5 rounded-full ${courseId === c.id ? "bg-primary" : "bg-muted"}`}
-                      onPress={() => setCourseId(c.id)}
-                    >
-                      <Text className={courseId === c.id ? "text-primary-foreground font-medium text-sm" : "text-foreground text-sm"}>
-                        {c.code}
-                      </Text>
-                    </TouchableOpacity>
-                  ))}
-                </View>
-              </ScrollView>
-            )}
-            {selectedCourse && (
-              <Text className="text-xs text-muted-foreground mt-1.5">
-                {selectedCourse.title}
-                {selectedCourse.scope === "shared" ? " · Shared course" : selectedCourse.scope === "general" ? " · General" : ""}
-              </Text>
-            )}
+        {/* Course selector */}
+        <View>
+          <Text className="text-sm font-semibold text-foreground mb-2">
+            Course{currentLevel && ` (Level ${currentLevel})`}
+          </Text>
+          <View className="flex-row gap-2">
+            <CourseSelect
+              value={courseId}
+              onChange={setCourseId}
+              courses={visibleCourses}
+              joinableCourses={visibleJoinable}
+            />
+            <TouchableOpacity
+              className="shrink-0 bg-white/90 px-3 py-2.5 rounded-xl"
+              onPress={() => setShowAddCourse(true)}
+            >
+              <Plus size={18} color="#7A1030" />
+            </TouchableOpacity>
           </View>
-        )}
+          {selectedCourse && (
+            <View className="mt-1.5 space-y-2">
+              <Text className="text-xs text-muted-foreground">{selectedCourse.title}</Text>
+              {needsJoin && profile?.programme?.name && (
+                <JoinSharedCourse
+                  courseId={selectedCourse.id}
+                  courseCode={selectedCourse.code}
+                  programmeName={profile.programme.name}
+                  onJoined={handleCourseJoined}
+                />
+              )}
+            </View>
+          )}
+        </View>
 
         {/* Year selector */}
         <View>
@@ -564,10 +613,12 @@ export default function UploadTabScreen() {
           <TouchableOpacity
             className="bg-primary py-4 rounded-2xl items-center mt-2"
             onPress={handleUpload}
-            disabled={uploading}
+            disabled={uploadState === "uploading" || uploadState === "reviewing" || needsJoin}
           >
-            {uploading ? (
+            {uploadState === "uploading" ? (
               <ActivityIndicator color="white" />
+            ) : uploadState === "reviewing" ? (
+              <Text className="text-primary-foreground font-semibold">AI is reviewing...</Text>
             ) : (
               <View className="flex-row items-center">
                 <UploadIcon size={20} color="white" />
@@ -577,6 +628,14 @@ export default function UploadTabScreen() {
           </TouchableOpacity>
         )}
       </View>
+
+      <Modal visible={showAddCourse} transparent animationType="slide" onRequestClose={() => setShowAddCourse(false)}>
+        <CreateCourseForm
+          programmes={programmes || []}
+          onSuccess={handleCourseCreated}
+          onCancel={() => setShowAddCourse(false)}
+        />
+      </Modal>
     </ScrollView>
   );
 }

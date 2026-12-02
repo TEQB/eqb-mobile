@@ -4,6 +4,7 @@ import { StatusBar } from "expo-status-bar";
 import { AppProviders } from "@/providers/AppProviders";
 import { Announcements } from "@/components/Announcements";
 import { PushNotificationHandler } from "@/components/PushNotificationHandler";
+import Toast from "react-native-toast-message";
 
 export default function RootLayout() {
   return (
@@ -23,6 +24,7 @@ export default function RootLayout() {
       </Stack>
       <Announcements />
       <PushNotificationHandler />
+      <Toast />
     </AppProviders>
   );
 }
