@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/providers/AuthProvider";
+import { uniqueChannelTopic } from "@/lib/utils";
 
 export interface LockStatus {
   is_locked: boolean;
@@ -22,7 +23,7 @@ export function useLockStatus() {
   useEffect(() => {
     if (!user) return;
     const channel = supabase
-      .channel(`lock-status-${user.id}`)
+      .channel(uniqueChannelTopic(`lock-status-${user.id}`))
       .on(
         "postgres_changes",
         {
