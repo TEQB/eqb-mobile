@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
-import { View, Text, TextInput, TouchableOpacity, Modal, ScrollView, ActivityIndicator, Alert } from "react-native";
-import { X } from "lucide-react-native";
+import { View, Text, TextInput, TouchableOpacity, Modal, ScrollView, ActivityIndicator } from "react-native";
+import { X, Search, Check } from "lucide-react-native";
 import { getApiBaseUrl } from "@/lib/env";
 import { getSupabaseClient } from "@/lib/supabase/client";
 import { useAuth } from "@/providers/AuthProvider";
@@ -17,40 +17,63 @@ interface CreateCourseFormProps {
   onSuccess?: (course: { id: string; code: string; title: string; level: number; scope: string }) => void;
   onCancel?: () => void;
   programmes: Programme[];
+  initialCode?: string;
+  initialTitle?: string;
 }
 
-const SCOPE_OPTIONS = [
-  { value: "programme_specific", label: "Programme-specific" },
-  { value: "shared", label: "Shared" },
-  { value: "general", label: "General" },
-];
+function deriveLevelAndSemesterFromCode(code: string): { level: number; semester: "first" | "second" } | null {
+  const digits = code.replace(/\D/g, "");
+  if (digits.length < 3) return null;
+  const level = Number(digits[0]) * 100;
+  const semester = Number(digits[digits.length - 1]) % 2 === 0 ? "second" : "first";
+  return { level, semester };
+}
 
-export function CreateCourseForm({ onSuccess, onCancel, programmes }: CreateCourseFormProps) {
+export function CreateCourseForm({ onSuccess, onCancel, programmes, initialCode = "", initialTitle = "" }: CreateCourseFormProps) {
   const { user } = useAuth();
   const supabase = getSupabaseClient();
   const API_BASE = getApiBaseUrl();
 
-  const [code, setCode] = useState("");
-  const [title, setTitle] = useState("");
-  const [scope, setScope] = useState<"programme_specific" | "shared" | "general">("programme_specific");
+  const [code, setCode] = useState(initialCode);
+  const [title, setTitle] = useState(initialTitle);
   const [ownership, setOwnership] = useState<"general" | string>("general");
+  const [programmeSearch, setProgrammeSearch] = useState("");
+  const [scope, setScope] = useState<"general" | "shared" | "programme_specific">("programme_specific");
+  const [sharedProgrammeIds, setSharedProgrammeIds] = useState<string[]>([]);
+  const [sharedProgrammeSearch, setSharedProgrammeSearch] = useState("");
+  const [programmeDropdownOpen, setProgrammeDropdownOpen] = useState(false);
+  const [derivedLevel, setDerivedLevel] = useState<number | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
-  const [derivedLevel, setDerivedLevel] = useState<number | null>(null);
 
   const isGeneralOwnership = ownership === "general";
-  const selectedProgramme = programmes.find((p) => p.id === ownership);
+  const selectedProgrammeId = isGeneralOwnership ? "" : ownership;
+  const selectedProgramme = programmes.find((p) => p.id === selectedProgrammeId);
+
+  const filteredProgrammes = programmes.filter((p) => {
+    const query = programmeSearch.trim().toLowerCase();
+    if (!query) return true;
+    return p.name.toLowerCase().includes(query) || p.faculty_name.toLowerCase().includes(query);
+  });
+
+  const filteredSharedProgrammes = programmes
+    .filter((p) => p.id !== selectedProgrammeId)
+    .filter((p) => {
+      const query = sharedProgrammeSearch.trim().toLowerCase();
+      if (!query) return true;
+      return p.name.toLowerCase().includes(query) || p.faculty_name.toLowerCase().includes(query);
+    });
+
+  useEffect(() => {
+    setCode(initialCode);
+    setTitle(initialTitle);
+  }, [initialCode, initialTitle]);
 
   useEffect(() => {
     if (code.length >= 3) {
-      const digits = code.replace(/\D/g, "");
-      if (digits.length >= 3) {
-        const level = Number(digits[digits.length - 3]);
-        if (level >= 1 && level <= 6) {
-          setDerivedLevel(level);
-        } else {
-          setDerivedLevel(null);
-        }
+      const result = deriveLevelAndSemesterFromCode(code);
+      if (result) {
+        setDerivedLevel(result.level);
       } else {
         setDerivedLevel(null);
       }
@@ -74,9 +97,15 @@ export function CreateCourseForm({ onSuccess, onCancel, programmes }: CreateCour
       return;
     }
 
-    if (!isGeneralOwnership && !ownership) {
+    if (!isGeneralOwnership && !selectedProgrammeId) {
       setError("Please select a programme");
       toast.warning("Please select a programme");
+      return;
+    }
+
+    if (scope === "shared" && sharedProgrammeIds.length === 0) {
+      setError("Select at least one programme for shared scope");
+      toast.warning("Select at least one programme for shared scope");
       return;
     }
 
@@ -86,16 +115,23 @@ export function CreateCourseForm({ onSuccess, onCancel, programmes }: CreateCour
       const token = sessionData.session?.access_token;
 
       const body: any = {
-        code: code.toUpperCase(),
+        code: code.trim(),
         title: title.trim(),
         level: derivedLevel,
-        scope,
       };
 
-      if (scope === "programme_specific") {
-        body.programme_id = isGeneralOwnership ? ownership : ownership;
-      } else if (scope === "shared") {
-        body.programme_id = isGeneralOwnership ? null : ownership;
+      if (isGeneralOwnership) {
+        body.standAlone = true;
+        body.scope = "general";
+        body.programmeIds = [];
+      } else {
+        body.programme_id = selectedProgrammeId;
+        body.scope = scope;
+        if (scope === "shared") {
+          body.programmeIds = [selectedProgrammeId, ...sharedProgrammeIds];
+        } else {
+          body.programmeIds = [];
+        }
       }
 
       const res = await fetch(`${API_BASE}/api/courses`, {
@@ -107,22 +143,30 @@ export function CreateCourseForm({ onSuccess, onCancel, programmes }: CreateCour
         body: JSON.stringify(body),
       });
 
-      const result = await res.json();
-      if (!res.ok) throw new Error(result.error || "Failed to create course");
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || `Failed to create course (${res.status})`);
 
-      onSuccess?.(result);
+      onSuccess?.(data.course);
       toast.success("Course created successfully");
-      setCode("");
-      setTitle("");
-      setScope("programme_specific");
-      setOwnership("general");
-      setDerivedLevel(null);
+      resetForm();
     } catch (err: any) {
       setError(err.message || "Something went wrong");
       toast.error(err.message || "Failed to create course");
     } finally {
       setLoading(false);
     }
+  };
+
+  const resetForm = () => {
+    setCode(initialCode);
+    setTitle(initialTitle);
+    setOwnership("general");
+    setProgrammeSearch("");
+    setScope("programme_specific");
+    setSharedProgrammeIds([]);
+    setSharedProgrammeSearch("");
+    setDerivedLevel(null);
+    setError("");
   };
 
   return (
@@ -150,12 +194,14 @@ export function CreateCourseForm({ onSuccess, onCancel, programmes }: CreateCour
                 placeholder="e.g., CSC301"
                 placeholderTextColor="#9CA3AF"
                 value={code}
-                onChangeText={setCode}
+                onChangeText={(text) => setCode(text.toUpperCase())}
                 autoCapitalize="characters"
                 autoCorrect={false}
               />
-              {derivedLevel && (
-                <Text className="text-xs text-green-600 mt-1">Detected level: {derivedLevel}</Text>
+              {derivedLevel !== null && (
+                <View className="bg-blue-50 border border-blue-200 rounded-lg px-3 py-2 mt-2">
+                  <Text className="text-xs text-blue-700">Detected level: {derivedLevel}</Text>
+                </View>
               )}
             </View>
 
@@ -171,51 +217,90 @@ export function CreateCourseForm({ onSuccess, onCancel, programmes }: CreateCour
             </View>
 
             <View>
-              <Text className="text-sm font-semibold text-foreground mb-2">Scope</Text>
-              <View className="flex-row gap-2 flex-wrap">
-                {SCOPE_OPTIONS.map((opt) => (
-                  <TouchableOpacity
-                    key={opt.value}
-                    className={`px-4 py-2.5 rounded-full ${scope === opt.value ? "bg-primary" : "bg-gray-100"}`}
-                    onPress={() => setScope(opt.value as any)}
-                  >
-                    <Text className={scope === opt.value ? "text-primary-foreground font-medium text-sm" : "text-foreground text-sm"}>
-                      {opt.label}
-                    </Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
+              <Text className="text-sm font-semibold text-foreground mb-2">Ownership</Text>
+              <TouchableOpacity
+                className="bg-gray-100 rounded-xl px-3 py-3 flex-row items-center justify-between"
+                onPress={() => setProgrammeDropdownOpen(true)}
+              >
+                <Text className={isGeneralOwnership ? "text-gray-600" : "text-foreground"}>
+                  {isGeneralOwnership ? "General (no owner)" : selectedProgramme ? `${selectedProgramme.name} (${selectedProgramme.faculty_name})` : "Select programme"}
+                </Text>
+                <Text className="text-gray-400">▼</Text>
+              </TouchableOpacity>
             </View>
 
-            {scope !== "general" && (
-              <View>
-                <Text className="text-sm font-semibold text-foreground mb-2">
-                  {scope === "shared" ? "Owner Programme" : "Programme"}
-                </Text>
-                <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-                  <View className="flex-row gap-2">
-                    <TouchableOpacity
-                      className={`px-4 py-2.5 rounded-full ${ownership === "general" ? "bg-primary" : "bg-gray-100"}`}
-                      onPress={() => setOwnership("general")}
-                    >
-                      <Text className={ownership === "general" ? "text-primary-foreground font-medium text-sm" : "text-foreground text-sm"}>
-                        General
-                      </Text>
-                    </TouchableOpacity>
-                    {programmes.map((p) => (
+            {!isGeneralOwnership && selectedProgrammeId && (
+              <>
+                <View>
+                  <Text className="text-sm font-semibold text-foreground mb-2">Scope</Text>
+                  <View className="gap-2">
+                    {(["programme_specific", "shared", "general"] as const).map((s) => (
                       <TouchableOpacity
-                        key={p.id}
-                        className={`px-4 py-2.5 rounded-full ${ownership === p.id ? "bg-primary" : "bg-gray-100"}`}
-                        onPress={() => setOwnership(p.id)}
+                        key={s}
+                        className={`px-4 py-2.5 rounded-xl ${scope === s ? "bg-primary" : "bg-gray-100"}`}
+                        onPress={() => {
+                          setScope(s);
+                          if (s !== "shared") {
+                            setSharedProgrammeIds([]);
+                            setSharedProgrammeSearch("");
+                          }
+                        }}
                       >
-                        <Text className={ownership === p.id ? "text-primary-foreground font-medium text-sm" : "text-foreground text-sm"}>
-                          {p.name}
+                        <Text className={scope === s ? "text-primary-foreground font-medium text-sm" : "text-foreground text-sm"}>
+                          {s === "programme_specific" ? "Programme Specific" : s === "shared" ? "Shared" : "General (platform-wide)"}
                         </Text>
                       </TouchableOpacity>
                     ))}
                   </View>
-                </ScrollView>
-              </View>
+                </View>
+
+                {scope === "shared" && (
+                  <View>
+                    <Text className="text-sm font-semibold text-foreground mb-2">
+                      Share with Additional Programmes
+                    </Text>
+                    <View className="flex-row items-center bg-gray-100 rounded-lg px-3 py-2 mb-2">
+                      <Search size={16} color="#9CA3AF" />
+                      <TextInput
+                        className="flex-1 ml-2 text-foreground"
+                        placeholder="Search programmes..."
+                        placeholderTextColor="#9CA3AF"
+                        value={sharedProgrammeSearch}
+                        onChangeText={setSharedProgrammeSearch}
+                      />
+                    </View>
+                    <View className="bg-gray-50 rounded-xl p-3 gap-2 max-h-48">
+                      {filteredSharedProgrammes.length === 0 ? (
+                        <Text className="text-sm text-gray-500">No programmes match your search.</Text>
+                      ) : (
+                        filteredSharedProgrammes.map((p) => (
+                          <TouchableOpacity
+                            key={p.id}
+                            className="flex-row items-center gap-2"
+                            onPress={() => {
+                              if (sharedProgrammeIds.includes(p.id)) {
+                                setSharedProgrammeIds(sharedProgrammeIds.filter((id) => id !== p.id));
+                              } else {
+                                setSharedProgrammeIds([...sharedProgrammeIds, p.id]);
+                              }
+                            }}
+                          >
+                            <View className={`w-5 h-5 rounded border-2 ${sharedProgrammeIds.includes(p.id) ? "bg-primary border-primary" : "border-gray-400"}`}>
+                              {sharedProgrammeIds.includes(p.id) && <Check size={14} color="white" />}
+                            </View>
+                            <Text className="text-sm text-gray-700">
+                              {p.name} {p.faculty_name ? `(${p.faculty_name})` : ""}
+                            </Text>
+                          </TouchableOpacity>
+                        ))
+                      )}
+                    </View>
+                    <Text className="text-xs text-gray-500 mt-2">
+                      The owning programme ({selectedProgramme?.name}) is automatically included.
+                    </Text>
+                  </View>
+                )}
+              </>
             )}
           </ScrollView>
 
@@ -233,13 +318,80 @@ export function CreateCourseForm({ onSuccess, onCancel, programmes }: CreateCour
             </TouchableOpacity>
             <TouchableOpacity
               className="bg-gray-100 py-3 rounded-xl items-center"
-              onPress={onCancel}
+              onPress={() => {
+                resetForm();
+                onCancel?.();
+              }}
             >
               <Text className="text-foreground font-medium">Cancel</Text>
             </TouchableOpacity>
           </View>
         </View>
       </View>
+
+      <Modal visible={programmeDropdownOpen} transparent animationType="fade" onRequestClose={() => setProgrammeDropdownOpen(false)}>
+        <View className="flex-1 bg-black/50">
+          <View className="flex-1 mt-20 bg-white rounded-t-3xl overflow-hidden">
+            <View className="px-4 pt-4 pb-3 border-b border-gray-200">
+              <Text className="text-lg font-bold text-foreground">Select Ownership</Text>
+              <View className="flex-row items-center bg-gray-100 rounded-lg px-3 py-2 mt-3">
+                <Search size={18} color="#9CA3AF" />
+                <TextInput
+                  className="flex-1 ml-2 text-foreground"
+                  placeholder="Search programmes..."
+                  placeholderTextColor="#9CA3AF"
+                  value={programmeSearch}
+                  onChangeText={setProgrammeSearch}
+                />
+              </View>
+            </View>
+            <ScrollView className="flex-1 px-4 py-2">
+              <TouchableOpacity
+                className={`py-3 border-b border-gray-100 flex-row items-center ${isGeneralOwnership ? "bg-blue-50" : ""}`}
+                onPress={() => {
+                  setOwnership("general");
+                  setScope("programme_specific");
+                  setSharedProgrammeIds([]);
+                  setProgrammeDropdownOpen(false);
+                  setProgrammeSearch("");
+                }}
+              >
+                <View className="flex-1">
+                  <Text className="font-semibold text-foreground">General (no owner)</Text>
+                </View>
+                {isGeneralOwnership && <Check size={20} color="#7A1030" />}
+              </TouchableOpacity>
+              {filteredProgrammes.map((p) => (
+                <TouchableOpacity
+                  key={p.id}
+                  className={`py-3 border-b border-gray-100 flex-row items-center ${ownership === p.id ? "bg-blue-50" : ""}`}
+                  onPress={() => {
+                    setOwnership(p.id);
+                    setScope("programme_specific");
+                    setSharedProgrammeIds([]);
+                    setProgrammeDropdownOpen(false);
+                    setProgrammeSearch("");
+                  }}
+                >
+                  <View className="flex-1">
+                    <Text className="font-semibold text-foreground">{p.name}</Text>
+                    <Text className="text-sm text-muted-foreground">{p.faculty_name}</Text>
+                  </View>
+                  {ownership === p.id && <Check size={20} color="#7A1030" />}
+                </TouchableOpacity>
+              ))}
+            </ScrollView>
+            <View className="px-4 py-3 border-t border-gray-200">
+              <TouchableOpacity
+                className="bg-gray-100 py-3 rounded-xl items-center"
+                onPress={() => setProgrammeDropdownOpen(false)}
+              >
+                <Text className="text-foreground font-medium">Cancel</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </Modal>
   );
 }
