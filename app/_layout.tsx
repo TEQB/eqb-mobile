@@ -19,6 +19,7 @@ export default function RootLayout() {
         <Stack.Screen name="group/course/[courseId]" options={{ animation: "slide_from_right" }} />
         <Stack.Screen name="feedback" options={{ presentation: "modal" }} />
         <Stack.Screen name="notifications" options={{ animation: "slide_from_right" }} />
+        <Stack.Screen name="(tabs)/profile" options={{ animation: "slide_from_right" }} />
       </Stack>
       <Announcements />
       <PushNotificationHandler />
