@@ -1,9 +1,10 @@
 import { useState } from "react";
-import { View, Text, TextInput, TouchableOpacity, Alert, ActivityIndicator } from "react-native";
+import { View, Text, TextInput, TouchableOpacity, Alert, ActivityIndicator, ScrollView } from "react-native";
 import { useRouter } from "expo-router";
 import { api } from "@/lib/api";
 import { getSupabaseClient } from "@/lib/supabase/client";
 import { useAuth } from "@/providers/AuthProvider";
+import { useQuery } from "@tanstack/react-query";
 import { MessageSquare } from "lucide-react-native";
 
 export default function FeedbackScreen() {
@@ -12,6 +13,27 @@ export default function FeedbackScreen() {
   const supabase = getSupabaseClient();
   const [message, setMessage] = useState("");
   const [sending, setSending] = useState(false);
+
+  const { data: recentFeedback } = useQuery({
+    queryKey: ["feedback-history", user?.id],
+    queryFn: async () => {
+      const { data: profile } = await supabase
+        .from("profiles")
+        .select("id")
+        .eq("auth_user_id", user!.id)
+        .single();
+      if (!profile) return [];
+      const { data, error } = await supabase
+        .from("feedback_messages")
+        .select("id, message, created_at")
+        .eq("sender_id", profile.id)
+        .order("created_at", { ascending: false })
+        .limit(5);
+      if (error) throw error;
+      return data as any[];
+    },
+    enabled: !!user,
+  });
 
   const handleSubmit = async () => {
     if (message.length < 10) {
@@ -69,7 +91,7 @@ export default function FeedbackScreen() {
           <Text className="text-2xl font-bold text-gray-900">Send Feedback</Text>
         </View>
         <Text className="text-gray-500 mt-1">
-          Help us improve EQB — report bugs, suggest features, or share your thoughts
+          Share anything that would make EQB better. Your message goes to the admin team and your admin contacts stay private.
         </Text>
       </View>
 
@@ -98,6 +120,26 @@ export default function FeedbackScreen() {
             <Text className="text-white font-semibold text-base">Submit Feedback</Text>
           )}
         </TouchableOpacity>
+      </View>
+
+      <View className="px-6 mt-8 pb-8">
+        <Text className="text-sm font-semibold text-gray-700 mb-3">Your Recent Feedback</Text>
+        {recentFeedback && recentFeedback.length > 0 ? (
+          <View className="gap-3">
+            {recentFeedback.map((item: any) => (
+              <View key={item.id} className="bg-gray-50 rounded-xl p-4">
+                <Text className="text-sm text-gray-700">{item.message}</Text>
+                <Text className="text-xs text-gray-400 mt-2">
+                  {item.created_at ? new Date(item.created_at).toLocaleString() : "Recently"}
+                </Text>
+              </View>
+            ))}
+          </View>
+        ) : (
+          <View className="bg-gray-50 rounded-xl p-4">
+            <Text className="text-sm text-gray-500">You have not sent any feedback yet.</Text>
+          </View>
+        )}
       </View>
     </View>
   );

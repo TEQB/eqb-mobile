@@ -1,10 +1,10 @@
 import { useState } from "react";
-import { View, Text, TouchableOpacity, ActivityIndicator, ScrollView, Alert, TextInput, RefreshControl } from "react-native";
+import { View, Text, TouchableOpacity, ActivityIndicator, ScrollView, Alert, TextInput, RefreshControl, FlatList } from "react-native";
 import { useRouter } from "expo-router";
 import { useAuth } from "@/providers/AuthProvider";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { getSupabaseClient } from "@/lib/supabase/client";
-import { Clock, MessageSquare, LogOut, ChevronRight, Mail, BookOpen, AlertCircle } from "lucide-react-native";
+import { Clock, MessageSquare, LogOut, ChevronRight, Mail, BookOpen, AlertCircle, Calendar } from "lucide-react-native";
 
 export default function ProfileScreen() {
   const { user, signOut } = useAuth();
@@ -19,13 +19,28 @@ export default function ProfileScreen() {
     queryFn: async () => {
       const { data, error } = await supabase
         .from("profiles")
-        .select("full_name, matric_number, current_level, programmes(name, available_levels)")
+        .select("full_name, matric_number, current_level, last_upload_at, programmes(name, available_levels)")
         .eq("auth_user_id", user!.id)
         .single();
       if (error) throw error;
       return data as Record<string, any>;
     },
     enabled: !!user,
+  });
+
+  const { data: uploads } = useQuery({
+    queryKey: ["profile-uploads", profile?.id],
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("past_questions")
+        .select("id, year, semester, status, created_at, courses!inner(code)")
+        .eq("uploaded_by", profile!.id)
+        .order("created_at", { ascending: false })
+        .limit(10);
+      if (error) throw error;
+      return data as any[];
+    },
+    enabled: !!profile?.id,
   });
 
   const { data: levelChangeEnabled } = useQuery({
@@ -42,6 +57,11 @@ export default function ProfileScreen() {
 
   const availableLevels: number[] = profile?.programmes?.available_levels ?? [];
   const canChangeLevel = !!levelChangeEnabled && availableLevels.length > 0;
+
+  const obligationDays = 30; // Default, should come from platform_settings
+  const daysRemaining = profile?.last_upload_at
+    ? Math.max(0, Math.ceil((new Date(profile.last_upload_at).getTime() + obligationDays * 86400000 - Date.now()) / 86400000))
+    : 0;
 
   const handleSaveLevel = async () => {
     if (selectedLevel == null) return;
@@ -86,6 +106,10 @@ export default function ProfileScreen() {
             <Text className="text-xl font-bold text-foreground">{profile?.full_name as string}</Text>
             <View className="flex-row items-center mt-1">
               <Mail size={14} color="#6C5560" />
+              <Text className="text-muted-foreground text-sm ml-1">{user?.email}</Text>
+            </View>
+            <View className="flex-row items-center mt-0.5">
+              <Mail size={14} color="#6C5560" />
               <Text className="text-muted-foreground text-sm ml-1">{profile?.matric_number as string}</Text>
             </View>
             {profile?.programmes?.name && (
@@ -116,6 +140,15 @@ export default function ProfileScreen() {
             </View>
           </View>
         )}
+
+        <View className="bg-white/90 rounded-2xl p-4">
+          <Text className="text-sm font-semibold text-foreground mb-2">Upload Obligation</Text>
+          <Text className="text-sm text-muted-foreground">
+            {profile?.last_upload_at
+              ? `${daysRemaining} days remaining`
+              : "No uploads yet — action required"}
+          </Text>
+        </View>
 
         {canChangeLevel && (
           <View
@@ -156,6 +189,40 @@ export default function ProfileScreen() {
             )}
           </View>
         )}
+
+        <View className="bg-white/90 rounded-2xl p-4">
+          <Text className="text-sm font-semibold text-foreground mb-3">Upload History</Text>
+          {uploads && uploads.length > 0 ? (
+            <View className="gap-2">
+              {uploads.map((u: any) => (
+                <TouchableOpacity
+                  key={u.id}
+                  className="bg-gray-50 rounded-xl p-3"
+                  onPress={() => router.push(`/question/${u.id}`)}
+                >
+                  <View className="flex-row justify-between items-center">
+                    <Text className="text-foreground font-medium text-sm">
+                      {u.courses?.code || "Unknown"} — {u.year}/{u.year + 1} {u.semester === "first" ? "1st" : "2nd"} Sem
+                    </Text>
+                    <Text className={`text-xs font-medium ${
+                      u.status === "published" ? "text-green-600" : u.status === "rejected" ? "text-red-600" : "text-yellow-600"
+                    }`}>
+                      {u.status}
+                    </Text>
+                  </View>
+                  {u.created_at && (
+                    <Text className="text-xs text-muted-foreground mt-1">
+                      {new Date(u.created_at).toLocaleDateString()}
+                    </Text>
+                  )}
+                </TouchableOpacity>
+              ))}
+            </View>
+          ) : (
+            <Text className="text-sm text-muted-foreground">You haven't uploaded any past questions yet.</Text>
+          )}
+        </View>
+
         <TouchableOpacity
           className="bg-white/90 p-4 rounded-2xl flex-row items-center"
           onPress={() => router.push("/(tabs)/my-work")}

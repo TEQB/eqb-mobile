@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect, type ComponentRef } from "react";
 import {
-  View, Text, TouchableOpacity, ActivityIndicator, ScrollView, Dimensions, Image, Alert, Modal,
+  View, Text, TouchableOpacity, ActivityIndicator, ScrollView, Dimensions, Image, Alert, Modal, Share,
 } from "react-native";
 import { useRouter, useLocalSearchParams } from "expo-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -8,7 +8,7 @@ import { getSupabaseClient } from "@/lib/supabase/client";
 import { getApiBaseUrl } from "@/lib/env";
 import { uniqueChannelTopic } from "@/lib/utils";
 import {
-  ChevronLeft, Download, Flag, FileText, Info, RefreshCw, ZoomIn, ZoomOut,
+  ChevronLeft, Download, Flag, FileText, Info, RefreshCw, ZoomIn, ZoomOut, Share2, X,
 } from "lucide-react-native";
 import * as FileSystem from "expo-file-system/legacy";
 import { SolutionList } from "@/components/solutions/SolutionList";
@@ -40,6 +40,7 @@ export default function QuestionDetailScreen() {
   const [flagReason, setFlagReason] = useState("");
   const [flagError, setFlagError] = useState("");
   const [flagSubmitted, setFlagSubmitted] = useState(false);
+  const [solutionsModalOpen, setSolutionsModalOpen] = useState(false);
 
   const [imageZoom, setImageZoom] = useState(1);
   const [fullscreenPage, setFullscreenPage] = useState<number | null>(null);
@@ -154,6 +155,19 @@ export default function QuestionDetailScreen() {
     }
   };
 
+  const handleShare = async () => {
+    if (!question) return;
+    const shareUrl = `https://www.eqb.info/q/${id}`;
+    try {
+      await Share.share({
+        message: `Check out this past question: ${question.courses?.code} — ${question.courses?.title}\n${shareUrl}`,
+        url: shareUrl,
+      });
+    } catch {
+      // user dismissed
+    }
+  };
+
   const handleFlag = async () => {
     if (!flagReason) return;
     setFlagError("");
@@ -248,6 +262,12 @@ export default function QuestionDetailScreen() {
             </View>
             <View className="flex-row gap-2">
               <TouchableOpacity
+                onPress={handleShare}
+                className="rounded-2xl border border-white/70 bg-white/75 px-3 py-1.5"
+              >
+                <Share2 size={16} color="#6C5560" />
+              </TouchableOpacity>
+              <TouchableOpacity
                 onPress={handleDownload}
                 className="rounded-2xl border border-white/70 bg-white/75 px-3 py-1.5"
               >
@@ -322,13 +342,15 @@ export default function QuestionDetailScreen() {
           <View className="flex-row items-center justify-between mb-4">
             <Text className="text-lg font-bold text-primary">Community Solutions</Text>
             {solutions && solutions.length > 0 && (
-              <Text className="text-xs text-secondary font-medium">{solutions.length} solution{solutions.length !== 1 ? "s" : ""}</Text>
+              <TouchableOpacity onPress={() => setSolutionsModalOpen(true)}>
+                <Text className="text-xs text-secondary font-medium">View all {solutions.length} solutions</Text>
+              </TouchableOpacity>
             )}
           </View>
           <SolutionForm questionId={id} onSubmitted={() => refetchSolutions()} />
           {solutions && solutions.length > 0 ? (
             <View className="mt-4">
-              <SolutionList solutions={solutions} />
+              <SolutionList solutions={solutions.slice(0, 3)} />
             </View>
           ) : (
             <Text className="text-sm text-muted-foreground mt-4">No solutions yet. Be the first to contribute!</Text>
@@ -436,6 +458,27 @@ export default function QuestionDetailScreen() {
               </ScrollView>
             ))}
           </ScrollView>
+        </View>
+      </Modal>
+
+      {/* Solutions Modal */}
+      <Modal visible={solutionsModalOpen} transparent animationType="slide" onRequestClose={() => setSolutionsModalOpen(false)}>
+        <View className="flex-1 bg-black/50">
+          <View className="flex-1 mt-20 bg-white rounded-t-3xl overflow-hidden">
+            <View className="px-4 pt-4 pb-3 border-b border-gray-200 flex-row items-center justify-between">
+              <Text className="text-lg font-bold text-foreground">All Solutions ({solutions?.length || 0})</Text>
+              <TouchableOpacity onPress={() => setSolutionsModalOpen(false)}>
+                <X size={24} color="#6C5560" />
+              </TouchableOpacity>
+            </View>
+            <ScrollView className="flex-1 px-4 py-4">
+              {solutions && solutions.length > 0 ? (
+                <SolutionList solutions={solutions} />
+              ) : (
+                <Text className="text-center text-muted-foreground py-8">No solutions yet</Text>
+              )}
+            </ScrollView>
+          </View>
         </View>
       </Modal>
     </View>
